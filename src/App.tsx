@@ -233,6 +233,9 @@ export default function App() {
         <div className="persist-status" id="persist-status" title="预留记录保存在本浏览器 localStorage（键 theatre-reserved）">
           <span className="dot" /> 本地预留 {reserved.size} 座 · 关页保留
         </div>
+        <a className="review-entry" id="review-entry" href="./renovation/" title="打开看台改造复核（新旧两版按资产号核对）">
+          改造复核 →
+        </a>
       </header>
 
       <div className="toolbar">

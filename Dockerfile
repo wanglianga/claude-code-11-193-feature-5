@@ -10,6 +10,7 @@ COPY package.json package-lock.json* .npmrc ./
 RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
 
 COPY tsconfig.json vite.config.ts index.html ./
+COPY renovation ./renovation
 COPY src ./src
 RUN npm run build
 

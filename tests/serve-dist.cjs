@@ -37,16 +37,22 @@ const server = http.createServer((req, res) => {
     }
     fs.readFile(filePath, (err, data) => {
       if (err) {
-        // SPA 兜底
-        fs.readFile(path.join(root, 'index.html'), (e2, html) => {
-          if (e2) {
-            res.writeHead(404);
-            res.end('not found');
+        // 目录请求：优先返回该目录下的 index.html（如 /renovation/ → /renovation/index.html）
+        if (rel.endsWith('/')) {
+          const index = path.join(filePath, 'index.html');
+          if (index.startsWith(root)) {
+            fs.readFile(index, (e2, html) => {
+              if (!e2) {
+                res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
+                res.end(html);
+                return;
+              }
+              fallback();
+            });
             return;
           }
-          res.writeHead(200, { 'Content-Type': MIME['.html'] });
-          res.end(html);
-        });
+        }
+        fallback();
         return;
       }
       const ext = path.extname(filePath).toLowerCase();
@@ -56,6 +62,19 @@ const server = http.createServer((req, res) => {
       });
       res.end(data);
     });
+
+    // SPA 兜底：返回根 index.html。
+    function fallback() {
+      fs.readFile(path.join(root, 'index.html'), (e2, html) => {
+        if (e2) {
+          res.writeHead(404);
+          res.end('not found');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': MIME['.html'] });
+        res.end(html);
+      });
+    }
   } catch (e) {
     res.writeHead(500);
     res.end(String(e));

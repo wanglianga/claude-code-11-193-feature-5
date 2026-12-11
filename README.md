@@ -4,6 +4,8 @@ React 19 + TypeScript + Vite 交付的剧院座席核对 / 本地预留平板工
 
 本仓库在复现附件（`/task-input/fixture.zip` 中的基线工程）的 DOM 契约上重写了渲染与交互层，修复了基线“拖到看台边缘顿住”和“切楼后点到上一层同号座”两个问题，并满足题目给出的 768×640 Chromium + 4 倍 CPU 降速验收预算。
 
+**本次迭代新增「看台改造复核」**（独立入口 `dist/renovation/`，对应复现附件的 `renovation/`）：把旧版 / 新版两版座席图并排按**资产号**核对同一物理椅子的改号、换位、撤除，支持当前视野批量确认、已确认项回看、修订后只退回受影响椅子的确认。详见 [第 8 节](#8-看台改造复核独立入口-renovation)。
+
 ---
 
 ## 1. 本地启动命令
@@ -155,25 +157,107 @@ BASE_URL=http://127.0.0.1:8765 npm run acceptance
 ├── docker-compose.yml      # 一键启动，端口 8765
 ├── nginx.conf              # 静态托管 / assets 缓存 / SPA 兜底 / gzip
 ├── index.html
-├── vite.config.ts          # base './'，dev/preview 固定 127.0.0.1:8765
+├── renovation/index.html  # 改造复核入口（构建为 dist/renovation/，与复现附件一致）
+├── vite.config.ts          # base './'，dev/preview 固定 127.0.0.1:8765；多入口
 ├── tsconfig.json
 ├── package.json
 ├── .npmrc                  # npmmirror 源
 ├── src
 │   ├── main.tsx
 │   ├── App.tsx            # 状态、规则接线、 desk UI、持久化、__SEAT_DESK__
+│   ├── renovationMain.tsx # 改造复核入口挂载
+│   ├── RenovationApp.tsx  # 改造复核状态、按资产号解析、确认/修订/回看
+│   ├── renovationTelemetry.ts # 改造复核遥测（落点/重绘/比对/拖动帧）
 │   ├── style.css          # 紧凑 768×640 布局与全部状态标志样式
 │   ├── telemetry.ts       # 验收遥测（实时计数/跳转记录/几何常量）
 │   ├── model/theatre.ts   # 9120 座模型、过道/连座/轮椅对/分组/存储纯函数
-│   └── components/SeatMap.tsx  # 虚拟窗口、拖拽、键盘、焦点、命中
+│   ├── model/renovation.ts # 资产号两版模型、变更名单、虚拟窗口
+│   ├── components/SeatMap.tsx        # 虚拟窗口、拖拽、键盘、焦点、命中
+│   └── components/RenovationPane.tsx # 改造复核单图（独立楼层/坐标/拖动）
 ├── tests
-│   ├── acceptance.cjs      # 题目协议的 Playwright 验收（34 项检查 + 指标报告）
-│   ├── serve-dist.cjs      # 零依赖 dist 静态服务器
+│   ├── acceptance.cjs      # 座席核对台 Playwright 验收（34 项检查 + 指标报告）
+│   ├── renovation-acceptance.cjs # 改造复核 Playwright 验收（28 项检查）
+│   ├── serve-dist.cjs      # 零依赖 dist 静态服务器（支持子目录 index.html）
 │   └── results/            # 运行产物（报告 JSON/MD、截图；已 gitignore）
-└── docs/acceptance-report.md  # 最近一次 34/34 验收的人读报告
+├── docs/acceptance-report.md            # 座席核对台人读报告
+└── docs/renovation-acceptance-report.md # 改造复核人读报告
 ```
+
+---
+
+---
 
 ## 7. 运行环境
 
 - 已验证：Node v22.14.0 / npm 10.9.2、TypeScript 5.9、Vite 6.3.5、React 19.1、Playwright 1.65.1 + Chromium 1255（本机缓存）。
 - 运行时约束按任务环境使用 `/opt/node-22/bin/node`；pip/数据库/Redis 等本项目均不需要（纯前端 + 浏览器存储）。
+
+## 8. 看台改造复核（独立入口 `renovation/`）
+
+剧院改造看台时，一些椅子只换了显示座号，位置没变；也有椅子被迁移或撤掉。改造复核台把**旧版 / 新版**两版座席图并排放在同一屏，把两版中**同一物理椅子按资产号**核对，在新旧图上分别指出「改号 / 换位 / 撤除」。
+
+### 8.1 入口与本地启动
+
+```bash
+npm run build                         # 多入口：dist/index.html + dist/renovation/index.html
+node tests/serve-dist.cjs 8765        # 或 npm run preview / docker compose up --build
+# 浏览器打开 http://127.0.0.1:8765/renovation/
+```
+
+纯前端本地工具，**无登录、无测试账号、无后端**；数据全部是合成样本，确认记录存于浏览器 `localStorage`（键 `theatre-plan-approval`，修订标记键 `theatre-plan-rev`）。
+
+### 8.2 数据样本（与复现附件同源）
+
+9120 件资产 `A0001…A9120`，旧版楼下 `A0001–A4560`、楼上 `A4561–A9120`（各 38 排 × 120 座）。变更样本：
+
+| 资产 | 类型 | 旧落点 | 新落点 | 说明 |
+| --- | --- | --- | --- | --- |
+| `A0001` | 原位改号 | 楼下 第1排 1号 | 楼下 第1排 **201**号 | 位置不动，只换显示座号 |
+| `A0002` | 换位（跨层迁移） | 楼下 第1排 2号 | 楼上 第4排 **206**号 | **同号换椅**样本：旧「2号」位置由 A0003 占用 |
+| `A0003` | 换位 | 楼下 第1排 3号 | 楼下 第1排 **2**号 | 占用旧 A0002 的位置与座号 |
+| `A0004` | 撤除 | 楼下 第1排 4号 | 已撤除 | 新版无此座位，原位置画虚线虚位 |
+| `A4810` | 原位改号 | 楼上 第3排 10号 | 楼上 第3排 **207**号 | 楼上样本 |
+
+**关键正确性约束**（验收脚本逐条核对）：新版落点一律按资产号解析，**绝不按楼座/排/座号反查**——A0002 在新版落到楼上第4排，不会被旧座号上的 A0003 画成「沿用原位」；两版各自使用本版楼层与坐标。
+
+### 8.3 操作方式
+
+- **改造复核**（`#open-review`）：打开复核视图并选中第一个变更，两图各自按资产号把该椅子的新旧落点居中高亮。
+- **点变更名 / 点图上高亮座位**：两图都在 600ms 内高亮到该资产在本版的真实落点。旧版热座用蓝框、新版热座用红框；撤除椅在新版只显示旧位的虚线虚位。
+- **拖图**：两图可独立拖动；位移直接写 `transform`（每帧一次），虚拟窗口按 80ms 节流提交，视野内始终只挂载本版真实座位。
+- **换楼层**（`#floor`）：两图一起切到另一层（各自使用本版坐标，画面复位到该层首排）。
+- **确认当前视野变更**（`#confirm`）：把当前两侧视野中出现的变更连同**旧落点、新落点快照**写入已确认记录；拖到下一批再确认即可分批确认。
+- **已确认**（`#history` / 面板）：列出已确认项，点任意一条可回看（两图按资产号重新定位到它的新旧落点）。
+- **修订资料**（`#revise`）：只改变 `A0001` 的新版落点（改为楼下第2排1.4列的同层迁移）。系统只做变更名单内比对，**只把落点发生变化的那把椅子（A0001）的确认退回**，其余确认及其原新旧落点保留；修订后重开仍保持该状态。
+
+已确认记录同时提供 `data-approval` / `data-approved` 标记，确认快照暴露于 `window.__RENOVATION__.getApprovals()`。
+
+### 8.4 验收方法与实测结果（768×640 Chromium + 4 倍 CPU 降速，本机实际执行）
+
+```bash
+npm run build
+npm run acceptance:renovation     # 或 BASE_URL=http://127.0.0.1:8765 npm run acceptance:renovation
+```
+
+`tests/renovation-acceptance.cjs` 用 Playwright 1.65.1 + CDP `Emulation.setCPUThrottlingRate=4`，产出 `tests/results/renovation-report.{json,md}`（人读报告另存 [`docs/renovation-acceptance-report.md`](docs/renovation-acceptance-report.md)）。**最近一次结果：28/28 全部通过（退出码 0）**，关键实测：
+
+| 指标 | 实测 | 预算 | 结论 |
+| --- | --- | --- | --- |
+| 开图后两图高亮 A0001 | 241ms | 首点 ≤600ms | ✅ |
+| 首次点选 5 个变更（改号/换位/同号换椅/撤除/楼上改号） | 66–281ms | 两图 ≤600ms | ✅ |
+| A0002 同号换椅归属 | 新版热座 楼上 4排/5.4列/206号，旧位由 A0003 占用 | 不得画成沿用原位 | ✅ |
+| 阶段1 旧版/新版拖动有效刷新 p95 | 134.0ms / 67.7ms | ≤170ms | ✅ |
+| 阶段1 邻近反复核对 A0001→A0003→A0001 | 136/103/136ms | 两图 ≤600ms | ✅ |
+| 阶段1 开图+两次拖动重绘座位数 / 邻近核对重绘 | 12982（重绘 45 次） / 1626（比对 6 次） | 记录 | — |
+| 阶段2 沿同排检查 4 次 | 133/75/66/65ms | 两图 ≤600ms | ✅ |
+| 阶段2 跳到另一层（A4810） | 205ms，两图均楼上、视野 210/211 座完整命中 | 持续显示真实座位 | ✅ |
+| 阶段3 远跳 3 次（跨层往返） | 176/172/160ms，重绘 1696 座 | 记录 | ✅ |
+| 确认当前视野变更 | 首批 A0001/A0002/A0003/A0004，保留新旧落点；跳层后再确认含 A4810 | 归属正确 | ✅ |
+| 修订资料 | 仅退回 A0001 确认，A0002/A0003/A0004/A4810 保留且落点快照不变 | 仅退回落点变了的那把 | ✅ |
+| 修订后重开（同 profile） | 修订标记仍在、A0001 仍为未确认、A0001 按修订后落点（楼下2排1.4列）高亮 | 重开一致 | ✅ |
+| 复看轮1（同排三把即离开） | 首可核对 79ms；三次复看 96/121/135ms | ≤600ms | ✅ |
+| 复看轮2（连看两层返回首把） | 226/244/187ms，楼层 0→1→0 正确 | ≤600ms | ✅ |
+| 复看两轮实际为变更计算过的座位数 | 1901 / 1693 座（比对各 6 次） | 记录 | ✅ |
+| 全程 console error / pageerror | 0 | 0 | ✅ |
+
+> 说明：座席核对台（原交付）的 `npm run acceptance` 仍为 34 项检查，其预算（切楼 450ms / 拖动 150ms）与改造复核（600ms 高亮 / 170ms 拖动 p95）相互独立；两个脚本各自启动独立的 `dist` 服务与浏览器资料。

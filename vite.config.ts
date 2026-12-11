@@ -19,5 +19,13 @@ export default defineConfig({
     target: 'esnext',
     sourcemap: false,
     chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      input: {
+        // 座席核对台（原交付）
+        main: 'index.html',
+        // 看台改造复核（构建为 dist/renovation/，与复现附件路径一致）
+        renovation: 'renovation/index.html',
+      },
+    },
   },
 });
